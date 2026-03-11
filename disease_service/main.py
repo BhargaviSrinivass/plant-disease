@@ -43,11 +43,8 @@ async def detect_disease(file: UploadFile = File(...)):
     with open(file_path, "wb") as buffer:
         buffer.write(content)
 
-    # Simulated MobileNet Logic:
-    # We "classify" based on file size (even bytes = healthy, odd = diseased)
-    # This mimics a model returning a specific class based on input features.
+   
     is_healthy = len(content) % 2 == 0
-    model_name = "MobileNetV2"
     detail = "Healthy - No disease detected" if is_healthy else "Diseased - Leaf Rust detected"
 
     # Store Mock result in DB
@@ -55,7 +52,6 @@ async def detect_disease(file: UploadFile = File(...)):
     record = DiseasePrediction(
         id=file_id, 
         image_path=file_path, 
-        prediction_detail=f"[{model_name}] {detail}", 
         healthy=is_healthy
     )
     db.add(record)
@@ -65,9 +61,8 @@ async def detect_disease(file: UploadFile = File(...)):
     event = {
         "pred_id": file_id, 
         "healthy": "yes" if is_healthy else "no",
-        "model": model_name
     }
     producer.send('disease.events', event)
     producer.flush() # Force send to ensure it hits Kafka immediately
     
-    return {"status": "processed", "id": file_id, "model": model_name, "result": detail}
+    return {"status": "processed", "id": file_id,  "result": detail}

@@ -17,6 +17,5 @@ for message in consumer:
     # Print prediction details
     print(f"--- NEW NOTIFICATION ---", flush=True)
     print(f"ID: {event['pred_id']}", flush=True)
-    print(f"Model: {event.get('model', 'Unknown')}", flush=True)
     print(f"Healthy: {event['healthy']}", flush=True)
     print(f"------------------------", flush=True)
