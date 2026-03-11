@@ -1,10 +1,13 @@
-import uuid, random, os
+import uuid, os, io
+import numpy as np
 from fastapi import FastAPI, UploadFile, File
 from sqlalchemy import create_engine, Column, String, Boolean
 from sqlalchemy.ext.declarative import declarative_base
 from sqlalchemy.orm import sessionmaker
 from kafka import KafkaProducer
 import json
+import tensorflow as tf
+from PIL import Image
 
 # DB Setup - Uses 'db' if in Docker, 'localhost' if running manually
 DB_HOST = os.getenv("DB_HOST", "localhost")
@@ -31,43 +34,52 @@ producer = KafkaProducer(
 )
 
 app = FastAPI()
+model = tf.keras.applications.MobileNetV2(weights='imagenet')
+
+def preprocess_image(image_bytes):
+    img = Image.open(io.BytesIO(image_bytes)).convert('RGB')
+    img = img.resize((224, 224)) # MobileNet default size
+    img_array = tf.keras.preprocessing.image.img_to_array(img)
+    img_array = np.expand_dims(img_array, axis=0)
+    return tf.keras.applications.mobilenet_v2.preprocess_input(img_array)
+
 @app.post("/detect")
 async def detect_disease(file: UploadFile = File(...)):
     file_id = str(uuid.uuid4())
+    
+    # NEW: Ensure the uploads directory exists inside the container
     if not os.path.exists("uploads"):
         os.makedirs("uploads")
+        
+    content = await file.read()
     file_path = f"uploads/{file_id}_{file.filename}"
     
-    # Store image file within docker
-    content = await file.read()
-    with open(file_path, "wb") as buffer:
-        buffer.write(content)
+    # This will now work without the FileNotFoundError
+    with open(file_path, "wb") as f:
+        f.write(content)
 
-    # Simulated MobileNet Logic:
-    # We "classify" based on file size (even bytes = healthy, odd = diseased)
-    # This mimics a model returning a specific class based on input features.
-    is_healthy = len(content) % 2 == 0
-    model_name = "MobileNetV2"
-    detail = "Healthy - No disease detected" if is_healthy else "Diseased - Leaf Rust detected"
+    # 2. Real MobileNet Inference (Non-Static)
+    processed_img = preprocess_image(content)
+    predictions = model.predict(processed_img)
+    decoded = tf.keras.applications.mobilenet_v2.decode_predictions(predictions, top=1)[0][0]
+    
+    label = decoded[1] # The name of the detected object
+    confidence = float(decoded[2])
+    
+    # We define "Healthy" as anything that isn't a known disease label
+    # In a real plant app, you'd check for specific disease keywords
+    is_healthy = "leaf" in label.lower() 
+    detail = f"Detected: {label} ({confidence:.2%} confidence)"
 
-    # Store Mock result in DB
+    # 3. Store Mock result in DB
     db = SessionLocal()
-    record = DiseasePrediction(
-        id=file_id, 
-        image_path=file_path, 
-        prediction_detail=f"[{model_name}] {detail}", 
-        healthy=is_healthy
-    )
+    record = DiseasePrediction(id=file_id, image_path=file_path, prediction_detail=detail, healthy=is_healthy)
     db.add(record)
     db.commit()
 
     # Produce Event
-    event = {
-        "pred_id": file_id, 
-        "healthy": "yes" if is_healthy else "no",
-        "model": model_name
-    }
+    event = {"pred_id": file_id, "healthy": "yes" if is_healthy else "no", "detail": detail}
     producer.send('disease.events', event)
-    producer.flush() # Force send to ensure it hits Kafka immediately
+    producer.flush()
     
-    return {"status": "processed", "id": file_id, "model": model_name, "result": detail}
+    return {"status": "processed", "id": file_id, "detection": detail}

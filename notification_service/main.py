@@ -11,12 +11,15 @@ consumer = KafkaConsumer(
     group_id='notification-group',
     auto_offset_reset='earliest' # Ensures you see messages sent while consumer was offline
 )
-print(f"Notification Service Started. Listening for {KAFKA_SERVER}...")
+# [Consumer setup remains the same]
+
+print(f"Notification Service Monitoring Kafka...", flush=True)
 for message in consumer:
     event = message.value
-    # Print prediction details
-    print(f"--- NEW NOTIFICATION ---", flush=True)
-    print(f"ID: {event['pred_id']}", flush=True)
-    print(f"Model: {event.get('model', 'Unknown')}", flush=True)
-    print(f"Healthy: {event['healthy']}", flush=True)
-    print(f"------------------------", flush=True)
+    # Dynamic recommendation based on real model output
+    recommendation = "Plant appears normal. Keep monitoring." if event['healthy'] == 'yes' else "Possible infection detected. Consult specialist."
+    
+    print(f"--- DYNAMIC ALERT ---", flush=True)
+    print(f"Prediction: {event['detail']}", flush=True)
+    print(f"Action: {recommendation}", flush=True)
+    print(f"----------------------", flush=True)
